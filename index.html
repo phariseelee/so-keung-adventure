@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>傻強勇者大冒險</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#17251b;color:#fff7d6;font-family:"Microsoft JhengHei",system-ui,sans-serif;display:flex;justify-content:center;min-height:100vh;user-select:none}
+.wrap{width:min(820px,100%);padding:10px}
+h1{margin:2px 0 8px;text-align:center;font-size:clamp(24px,5vw,38px);letter-spacing:.08em;text-shadow:0 3px #31572c}
+.hud{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:8px;font-weight:700}
+.hud span{background:#243b28;border:2px solid #527a4d;border-radius:10px;padding:6px 10px}
+.stage{position:relative}
+canvas{width:100%;display:block;background:#69a84f;border:4px solid #2d4a2b;border-radius:12px;box-shadow:0 10px 30px #0008;image-rendering:pixelated}
+#overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;background:rgba(10,25,14,.78);border-radius:12px;padding:24px}
+#overlay h2{font-size:clamp(28px,7vw,52px);margin:0;color:#ffe66d;text-shadow:0 4px #7c4a03}
+#overlay p{max-width:620px;line-height:1.7;margin:0;font-size:clamp(15px,3vw,19px)}
+button{font:inherit;font-weight:800;border:0;border-radius:12px;padding:13px 24px;background:#ffd23f;color:#4a2c00;cursor:pointer;box-shadow:0 4px #9a6b00}
+button:active{transform:translateY(3px);box-shadow:0 1px #9a6b00}
+#dialog{min-height:48px;margin-top:8px;background:#fff7d6;color:#26351f;border:3px solid #7a5a2e;border-radius:10px;padding:10px 14px;line-height:1.55;font-weight:700}
+.controls{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:12px}
+.dpad{display:grid;grid-template-columns:repeat(3,58px);grid-template-rows:repeat(3,52px);gap:5px}
+.dpad button,.actions button{padding:0;border-radius:14px;background:#355e3b;color:#fff;box-shadow:0 4px #1d3522;font-size:20px}
+.dpad .up{grid-column:2}.dpad .left{grid-column:1;grid-row:2}.dpad .right{grid-column:3;grid-row:2}.dpad .down{grid-column:2;grid-row:3}
+.actions{display:flex;gap:12px;align-items:center}
+.actions button{width:76px;height:76px;border-radius:50%;font-size:17px}
+.actions .a{background:#c0392b;box-shadow:0 5px #641e16}.actions .b{background:#2471a3;box-shadow:0 5px #123c57}
+.help{text-align:center;opacity:.88;line-height:1.6;margin:10px 0 0}
+@media(max-width:560px){.dpad{grid-template-columns:repeat(3,50px);grid-template-rows:repeat(3,46px)}.actions button{width:64px;height:64px}.hud{font-size:13px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>🗡️ 傻強勇者大冒險</h1>
+<div class="hud"><span id="hearts">❤️❤️❤️</span><span>💎 <b id="gems">0</b></span><span>🗝️ <b id="keys">0</b></span><span>📍 <b id="place">青草平原</b></span><span>⏱️ <b id="time">0:00</b></span><span>🔊 <b id="sound">開</b></span></div>
+<div class="stage">
+<canvas id="cv" width="768" height="528"></canvas>
+<div id="overlay"><h2>傻強勇者大冒險</h2><p>星光水晶被山洞入面嘅大啫喱王偷走咗！<br>先去西南邊村莊搵長老傾下，再去東北湖邊搵鑰匙，入東南山洞打敗大啫喱王。</p><button id="startBtn">開始冒險</button></div>
+</div>
+<div id="dialog">方向鍵／WASD 移動，J／空格揮劍。行到畫面邊緣會去下一區。</div>
+<div class="controls">
+<div class="dpad"><button class="up" data-k="up">▲</button><button class="left" data-k="left">◀</button><button class="right" data-k="right">▶</button><button class="down" data-k="down">▼</button></div>
+<div class="actions"><button class="b" data-k="pause">暫停</button><button class="a" data-k="attack">揮劍</button></div>
+</div>
+<p class="help">電腦：方向鍵／WASD 移動｜J／Z／空格 揮劍｜P 暫停｜R 重開｜M 靜音</p>
+</div>
+<script>
+'use strict';
+const cv=document.getElementById('cv'),x2=cv.getContext('2d');
+const TW=16,TH=11,T=48,W=768,H=528;
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+let state='title',screenId='1,1',visited=new Set(),screenState={},keysDown={},last=0,elapsed=0,shake=0,muted=false,swingId=0;
+let player,enemies=[],items=[],dialogTimer=0;
+const SCREENS={
+ '0,0':{name:'迷霧森林',bg:'#4d8f43',open:['E','S'],solids:[[2,2,'tree'],[3,2,'tree'],[5,4,'tree'],[10,2,'tree'],[12,4,'tree'],[4,7,'tree'],[11,7,'tree'],[13,8,'rock'],[7,3,'rock']],enemies:[['bat',8,5],['slime',12,8]],items:[['gem',2,8],['gem',13,2]]},
+ '1,0':{name:'石頭高原',bg:'#77a653',open:['W','E','S'],solids:[[3,3,'rock'],[4,3,'rock'],[11,3,'rock'],[7,6,'rock'],[12,7,'rock'],[3,8,'tree']],enemies:[['skeleton',8,4],['slime',12,8]],items:[['gem',7,2],['heart',13,8]]},
+ '2,0':{name:'星光湖',bg:'#69a84f',open:['W','S'],water:[[9,1,6,5],[10,6,5,2]],solids:[[3,3,'tree'],[4,7,'tree'],[6,8,'rock']],enemies:[['bat',7,4],['slime',5,8]],items:[['key',13,2],['gem',7,8]]},
+ '0,1':{name:'和平村莊',bg:'#7db35c',open:['N','E'],solids:[[2,2,'house'],[3,2,'house'],[2,3,'house'],[3,3,'house'],[11,2,'house'],[12,2,'house'],[11,3,'house'],[12,3,'house'],[7,8,'tree']],npc:[7,5],enemies:[],items:[['heart',13,8],['gem',2,8]]},
+ '1,1':{name:'青草平原',bg:'#69a84f',open:['N','S','W','E'],solids:[[3,3,'tree'],[12,3,'tree'],[4,8,'rock'],[11,8,'tree']],enemies:[['slime',11,6],['slime',4,5]],items:[['gem',8,8]]},
+ '2,1':{name:'大啫喱山洞外',bg:'#5d9150',open:['N','W'],solids:[[11,2,'mountain'],[12,2,'mountain'],[13,2,'mountain'],[14,2,'mountain'],[11,3,'mountain'],[12,3,'mountain'],[14,3,'mountain'],[11,4,'mountain'],[12,4,'mountain'],[13,4,'mountain'],[14,4,'mountain'],[4,4,'rock'],[6,8,'tree']],portal:[13,3],enemies:[['skeleton',8,6],['bat',5,3]],items:[['heart',3,8]]},
+ 'd0':{name:'山洞入口',dungeon:true,bg:'#3b3f4a',open:[],solids:[[3,3,'pillar'],[12,3,'pillar'],[3,7,'pillar'],[12,7,'pillar'],[7,1,'locked'],[8,1,'locked']],exit:[7,9],enemies:[['slime',5,5],['slime',10,5]],items:[['gem',2,2],['gem',13,2]]},
+ 'd1':{name:'守衛大廳',dungeon:true,bg:'#343945',open:['S','N'],solids:[[4,4,'pillar'],[11,4,'pillar'],[4,7,'pillar'],[11,7,'pillar']],enemies:[['skeleton',5,5],['skeleton',10,5],['bat',8,3]],items:[['heart',8,8],['gem',2,2],['gem',13,2]]},
+ 'd2':{name:'大啫喱王巢穴',dungeon:true,bg:'#2d303d',open:['S'],solids:[[3,3,'pillar'],[12,3,'pillar'],[3,7,'pillar'],[12,7,'pillar']],enemies:[['boss',8,4]],items:[]}
+};
+function freshPlayer(){return{x:7.5*T,y:5.5*T,w:34,h:38,dir:'down',hp:6,maxhp:6,gems:0,keys:0,speed:205,invuln:0,attack:0,cool:0,walk:0}}
+function makeEnemy(type,tx,ty){const base={type,x:(tx+.5)*T,y:(ty+.5)*T,vx:0,vy:0,t:Math.random()*9,hitSwing:-1,flash:0};
+ if(type==='slime')return{...base,r:20,hp:2,speed:48,dmg:1};
+ if(type==='bat')return{...base,r:17,hp:1,speed:92,dmg:1};
+ if(type==='skeleton')return{...base,r:20,hp:3,speed:68,dmg:1};
+ return{...base,r:46,hp:14,speed:52,dmg:2,boss:true};}
+function loadScreen(id,spawn){
+ screenId=id;visited.add(id);
+ if(!screenState[id]){const d=SCREENS[id];screenState[id]={enemies:d.enemies.map(e=>makeEnemy(...e)),items:d.items.map(i=>({type:i[0],x:(i[1]+.5)*T,y:(i[2]+.5)*T,taken:false}))};}
+ enemies=screenState[id].enemies;items=screenState[id].items;
+ if(spawn){player.x=spawn[0];player.y=spawn[1];}
+ $('place').textContent=SCREENS[id].name;updateHud();
+}
+function reset(){player=freshPlayer();screenState={};visited=new Set();elapsed=0;loadScreen('1,1');say('先去西南邊和平村莊搵長老，或者直接探索四周。');}
+function say(s,sec=5){$('dialog').textContent=s;dialogTimer=sec;}
+function updateHud(){let h='';for(let i=0;i<player.maxhp/2;i++)h+=player.hp>=i*2+2?'❤️':player.hp===i*2+1?'💔':'🖤';$('hearts').textContent=h;$('gems').textContent=player.gems;$('keys').textContent=player.keys;$('sound').textContent=muted?'靜音':'開';}
+let AC=null;function beep(f,d=.08,type='square',v=.045){if(muted)return;try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.value=f;g.gain.value=v;o.connect(g);g.connect(AC.destination);o.start();g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);o.stop(AC.currentTime+d+.02);}catch(e){}}
+function solidTiles(){
+ const d=SCREENS[screenId],set=new Map(),open=new Set(d.open);
+ for(let x=0;x<TW;x++){if(!(open.has('N')&&(x===7||x===8)))set.set(x+',0',d.dungeon?'wall':'tree');if(!(open.has('S')&&(x===7||x===8)))set.set(x+','+(TH-1),d.dungeon?'wall':'tree');}
+ for(let y=0;y<TH;y++){if(!(open.has('W')&&y===5))set.set('0,'+y,d.dungeon?'wall':'tree');if(!(open.has('E')&&y===5))set.set((TW-1)+','+y,d.dungeon?'wall':'tree');}
+ (d.solids||[]).forEach(s=>set.set(s[0]+','+s[1],s[2]));
+ (d.water||[]).forEach(r=>{for(let y=r[1];y<r[1]+r[3];y++)for(let x=r[0];x<r[0]+r[2];x++)set.set(x+','+y,'water');});
+ if(screenId==='2,0'){for(let y=1;y<8;y++)set.delete('12,'+y);} // wooden bridge to key island
+ if(d.npc)set.set(d.npc[0]+','+d.npc[1],'npc');
+ return set;
+}
+function rectHitsSolid(cx,cy,w,h,fly=false){
+ const solids=solidTiles(),x0=Math.floor((cx-w/2)/T),x1=Math.floor((cx+w/2-1)/T),y0=Math.floor((cy-h/2)/T),y1=Math.floor((cy+h/2-1)/T);
+ for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){const s=solids.get(x+','+y);if(s&&!(fly&&s!=='wall'))return s;}
+ return null;
+}
+function moveActor(a,dx,dy,w,h,fly=false){
+ if(dx&&!rectHitsSolid(a.x+dx,a.y,w,h,fly))a.x+=dx;
+ if(dy&&!rectHitsSolid(a.x,a.y+dy,w,h,fly))a.y+=dy;
+}
+function tryUnlock(){
+ if(screenId!=='d0'||player.keys<1)return false;
+ const near=Math.abs(player.x-8*T)<70&&player.y<2.6*T;
+ if(!near)return false;
+ player.keys--;SCREENS.d0.solids=SCREENS.d0.solids.filter(s=>s[2]!=='locked');SCREENS.d0.open=['N'];beep(880,.18,'triangle',.07);say('🗝️ 鑰匙開咗石門！向北去守衛大廳。');updateHud();return true;
+}
+function transition(){
+ const d=SCREENS[screenId],open=new Set(d.open);let nx=null,ny=null,id=null;
+ if(screenId.startsWith('d')){
+   if(player.y<30&&open.has('N')){id='d'+(+screenId[1]+1);player.y=H-T*1.2;}
+   else if(player.y>H-30&&open.has('S')){id='d'+(+screenId[1]-1);player.y=T*1.2;}
+ }else{
+   let[cx,cy]=screenId.split(',').map(Number);
+   if(player.x<30&&open.has('W')){cx--;player.x=W-T*1.2;}
+   else if(player.x>W-30&&open.has('E')){cx++;player.x=T*1.2;}
+   else if(player.y<30&&open.has('N')){cy--;player.y=H-T*1.2;}
+   else if(player.y>H-30&&open.has('S')){cy++;player.y=T*1.2;}
+   else return;
+   id=cx+','+cy;
+ }
+ if(id&&SCREENS[id]){loadScreen(id);beep(330,.06,'triangle',.025);}
+}
+function checkSpecialTiles(){
+ const d=SCREENS[screenId],tx=Math.floor(player.x/T),ty=Math.floor(player.y/T);
+ if(d.portal&&tx===d.portal[0]&&ty===d.portal[1]){loadScreen('d0',[8*T,8.6*T]);say('入咗山洞。北邊有道鎖住嘅石門。');beep(196,.2,'triangle',.06);return;}
+ if(d.exit&&tx===d.exit[0]&&ty===d.exit[1]&&player.y>8.8*T){loadScreen('2,1',[12.5*T,5.5*T]);say('返到山洞外。');return;}
+ if(d.npc&&Math.hypot(player.x-(d.npc[0]+.5)*T,player.y-(d.npc[1]+.5)*T)<78)say('長老：「鑰匙喺東北星光湖嘅木橋盡頭。拎到之後，去東南山洞救返星光水晶啦！」',.2);
+}
+function attack(){
+ if(state!=='playing'||player.cool>0)return;
+ player.attack=.18;player.cool=.34;swingId++;beep(620,.07,'sawtooth',.035);
+ const reach=58;let hx=player.x,hy=player.y;
+ if(player.dir==='left')hx-=reach;if(player.dir==='right')hx+=reach;if(player.dir==='up')hy-=reach;if(player.dir==='down')hy+=reach;
+ enemies.forEach(e=>{if(e.hp>0&&e.hitSwing!==swingId&&Math.hypot(e.x-hx,e.y-hy)<e.r+42){e.hitSwing=swingId;e.hp--;e.flash=.16;const a=Math.atan2(e.y-player.y,e.x-player.x);moveActor(e,Math.cos(a)*(e.boss?8:34),Math.sin(a)*(e.boss?8:34),e.r*1.5,e.r*1.5,e.type==='bat');beep(e.boss?180:240,.1,'square',.06);if(e.hp<=0)killEnemy(e);}});
+}
+function killEnemy(e){
+ beep(e.boss?90:520,.25,'triangle',.08);shake=e.boss?14:5;
+ if(e.boss){items.push({type:'crystal',x:e.x,y:e.y,taken:false});say('大啫喱王倒下啦！快啲拎返星光水晶！',8);}
+ else if(Math.random()<.38)items.push({type:Math.random()<.35?'heart':'gem',x:e.x,y:e.y,taken:false});
+}
+function hurt(e){
+ if(player.invuln>0||state!=='playing')return;
+ player.hp-=e.dmg;player.invuln=1.1;shake=8;beep(130,.2,'sawtooth',.08);updateHud();
+ const a=Math.atan2(player.y-e.y,player.x-e.x);moveActor(player,Math.cos(a)*46,Math.sin(a)*46,player.w,player.h);
+ if(player.hp<=0)gameOver();
+}
+function collect(){
+ items.forEach(i=>{if(i.taken||Math.hypot(i.x-player.x,i.y-player.y)>42)return;i.taken=true;
+  if(i.type==='gem'){player.gems++;beep(990,.12,'triangle',.06);say('💎 拎到寶石！');}
+  if(i.type==='heart'){player.hp=clamp(player.hp+2,0,player.maxhp);beep(740,.16,'triangle',.06);say('❤️ 回復一顆心！');}
+  if(i.type==='key'){player.keys++;beep(880,.25,'triangle',.08);say('🗝️ 拎到山洞鑰匙！去東南邊山洞啦。',8);}
+  if(i.type==='crystal'){win();return;}
+  updateHud();});
+}
+function update(dt){
+ if(state!=='playing')return;
+ elapsed+=dt;dialogTimer-=dt;
+ player.invuln=Math.max(0,player.invuln-dt);player.attack=Math.max(0,player.attack-dt);player.cool=Math.max(0,player.cool-dt);
+ let dx=(keysDown.right?1:0)-(keysDown.left?1:0),dy=(keysDown.down?1:0)-(keysDown.up?1:0);
+ if(dx||dy){const m=Math.hypot(dx,dy);dx/=m;dy/=m;player.dir=Math.abs(dx)>Math.abs(dy)?(dx<0?'left':'right'):(dy<0?'up':'down');player.walk+=dt*10;moveActor(player,dx*player.speed*dt,dy*player.speed*dt,player.w,player.h);}
+ player.x=clamp(player.x,24,W-24);player.y=clamp(player.y,24,H-24);
+ tryUnlock();transition();checkSpecialTiles();collect();
+ enemies.forEach(e=>{if(e.hp<=0)return;e.t+=dt;e.flash=Math.max(0,e.flash-dt);
+   const d=dist(e,player);let vx=0,vy=0;
+   if(e.type==='bat'){vx=Math.cos(e.t*2.4)*.7+(d<260?(player.x-e.x)/d*.8:0);vy=Math.sin(e.t*3.1)*.7+(d<260?(player.y-e.y)/d*.8:0);}
+   else if(d<(e.boss?430:300)){vx=(player.x-e.x)/Math.max(d,1);vy=(player.y-e.y)/Math.max(d,1);if(e.type==='slime'){const hop=Math.max(0,Math.sin(e.t*5));vx*=hop;vy*=hop;}}
+   else{vx=Math.cos(e.t*.8)*.35;vy=Math.sin(e.t*1.1)*.35;}
+   const m=Math.hypot(vx,vy)||1;moveActor(e,vx/m*e.speed*dt,vy/m*e.speed*dt,e.r*1.5,e.r*1.5,e.type==='bat');
+   e.x=clamp(e.x,e.r,W-e.r);e.y=clamp(e.y,e.r,H-e.r);
+   if(Math.hypot(e.x-player.x,e.y-player.y)<e.r+24)hurt(e);
+ });
+ const mm=Math.floor(elapsed/60),ss=String(Math.floor(elapsed%60)).padStart(2,'0');$('time').textContent=mm+':'+ss;
+}
+function tileDraw(type,x,y){
+ const px=x*T,py=y*T;
+ if(type==='tree'){x2.fillStyle='#5b3a1e';x2.fillRect(px+20,py+28,9,16);x2.fillStyle='#1f6b35';x2.beginPath();x2.arc(px+24,py+22,21,0,7);x2.fill();x2.fillStyle='#2f9148';x2.beginPath();x2.arc(px+16,py+16,13,0,7);x2.arc(px+32,py+17,12,0,7);x2.fill();}
+ else if(type==='rock'||type==='mountain'){x2.fillStyle=type==='mountain'?'#6d6a63':'#7d7d78';x2.beginPath();x2.moveTo(px+4,py+42);x2.lineTo(px+15,py+12);x2.lineTo(px+28,py+5);x2.lineTo(px+44,py+42);x2.closePath();x2.fill();x2.fillStyle='#a8a49a';x2.beginPath();x2.moveTo(px+15,py+12);x2.lineTo(px+28,py+5);x2.lineTo(px+34,py+24);x2.lineTo(px+20,py+28);x2.fill();}
+ else if(type==='water'){x2.fillStyle='#247fc4';x2.fillRect(px,py,T,T);x2.strokeStyle='#8fd3ff';x2.lineWidth=3;x2.beginPath();x2.moveTo(px+7,py+18+Math.sin(elapsed*3+x)*3);x2.quadraticCurveTo(px+18,py+11,px+29,py+18);x2.quadraticCurveTo(px+38,py+24,px+44,py+18);x2.stroke();}
+ else if(type==='house'){x2.fillStyle='#e8c98a';x2.fillRect(px,py,T,T);x2.fillStyle='#a8442e';x2.fillRect(px,py,T,15);x2.fillStyle='#6b3b22';x2.fillRect(px+17,py+24,14,24);}
+ else if(type==='pillar'){x2.fillStyle='#555b6b';x2.fillRect(px+7,py+3,34,42);x2.fillStyle='#7b8294';x2.fillRect(px+3,py+3,42,8);x2.fillRect(px+3,py+37,42,8);}
+ else if(type==='wall'){x2.fillStyle='#4a4f5e';x2.fillRect(px,py,T,T);x2.strokeStyle='#2e323d';x2.strokeRect(px+2,py+2,T-4,T-4);x2.beginPath();x2.moveTo(px,py+24);x2.lineTo(px+T,py+24);x2.stroke();}
+ else if(type==='locked'){x2.fillStyle='#6b4a2b';x2.fillRect(px,py,T,T);x2.strokeStyle='#3d2812';x2.strokeRect(px+5,py+4,T-10,T-8);x2.fillStyle='#ffd23f';x2.beginPath();x2.arc(px+24,py+24,7,0,7);x2.fill();x2.fillRect(px+22,py+24,4,10);}
+}
+function drawBackground(){
+ const d=SCREENS[screenId];x2.fillStyle=d.bg;x2.fillRect(0,0,W,H);
+ for(let y=0;y<TH;y++)for(let x=0;x<TW;x++){if((x+y)%2===0){x2.fillStyle=d.dungeon?'rgba(255,255,255,.035)':'rgba(255,255,255,.07)';x2.fillRect(x*T,y*T,T,T);}if(!d.dungeon&&(x*7+y*13)%9===0){x2.fillStyle='#ffe66d';x2.fillRect(x*T+10,y*T+12,4,4);x2.fillRect(x*T+32,y*T+34,4,4);}}
+ if(!d.dungeon){x2.fillStyle='rgba(222,184,120,.75)';const o=new Set(d.open);if(o.has('W')||o.has('E'))x2.fillRect(0,5*T,W,T);if(o.has('N')||o.has('S'))x2.fillRect(7*T,0,2*T,H);}
+ if(screenId==='2,0'){x2.fillStyle='#9a6735';x2.fillRect(12*T,0,T,8*T);x2.strokeStyle='#65401d';for(let y=0;y<8;y++){x2.beginPath();x2.moveTo(12*T,y*T+24);x2.lineTo(13*T,y*T+24);x2.stroke();}}
+ const solids=solidTiles();solids.forEach((type,k)=>{const[x,y]=k.split(',').map(Number);tileDraw(type,x,y);});
+ if(d.portal){const px=d.portal[0]*T,py=d.portal[1]*T;x2.fillStyle='#17130f';x2.beginPath();x2.ellipse(px+24,py+27,18,22,0,Math.PI,0);x2.lineTo(px+42,py+48);x2.lineTo(px+6,py+48);x2.fill();x2.fillStyle='#ffd23f';x2.font='bold 13px sans-serif';x2.textAlign='center';x2.fillText('山洞',px+24,py+12);}
+ if(d.exit){x2.fillStyle='#ffd23f';x2.font='bold 16px sans-serif';x2.textAlign='center';x2.fillText('▼ 出口',8*T,10.55*T);}
+ if(d.npc)drawPerson((d.npc[0]+.5)*T,(d.npc[1]+.5)*T,'#7d5ba6',true);
+ // minimap
+ x2.fillStyle='rgba(0,0,0,.35)';x2.fillRect(W-104,12,92,64);for(let gy=0;gy<2;gy++)for(let gx=0;gx<3;gx++){x2.fillStyle=visited.has(gx+','+gy)?'#ffe66d':'#557055';x2.fillRect(W-98+gx*28,18+gy*26,22,20);}if(screenId.includes(',')){const[gx,gy]=screenId.split(',').map(Number);x2.strokeStyle='#fff';x2.lineWidth=3;x2.strokeRect(W-98+gx*28,18+gy*26,22,20);}
+}
+function drawPerson(px,py,color,elder=false){
+ x2.fillStyle='rgba(0,0,0,.25)';x2.beginPath();x2.ellipse(px,py+22,18,6,0,0,7);x2.fill();
+ x2.fillStyle=color;x2.beginPath();x2.roundRect(px-15,py-2,30,28,8);x2.fill();
+ x2.fillStyle='#fff2cf';x2.beginPath();x2.arc(px,py-13,15,0,7);x2.fill();
+ if(elder){x2.fillStyle='#eee';x2.beginPath();x2.arc(px,py-2,11,0,Math.PI);x2.fill();x2.fillStyle='#5b3a8e';x2.beginPath();x2.moveTo(px-16,py-22);x2.lineTo(px,py-48);x2.lineTo(px+16,py-22);x2.fill();}
+ else{x2.fillStyle='#111';x2.fillRect(px-14,py-18,28,9);x2.fillStyle='#57c7ff';x2.fillRect(px-11,py-16,8,3);x2.fillRect(px+4,py-16,8,3);}
+}
+function drawPlayer(){
+ if(player.invuln>0&&Math.floor(elapsed*14)%2===0)return;
+ const bob=Math.sin(player.walk)*2;
+ drawPerson(player.x,player.y+bob,'#15917b');
+ // sword
+ const a={right:0,down:Math.PI/2,left:Math.PI,up:-Math.PI/2}[player.dir];
+ const swing=player.attack>0?(.18-player.attack)/.18:0,ang=a+(player.attack>0?-1.15+swing*2.3:.65);
+ const sx=player.x+Math.cos(a)*18,sy=player.y+Math.sin(a)*18;
+ x2.strokeStyle='#eef6ff';x2.lineWidth=6;x2.lineCap='round';x2.beginPath();x2.moveTo(sx,sy);x2.lineTo(sx+Math.cos(ang)*38,sy+Math.sin(ang)*38);x2.stroke();
+ x2.strokeStyle='#8a5a2b';x2.lineWidth=5;x2.beginPath();x2.moveTo(sx-Math.cos(ang)*8,sy-Math.sin(ang)*8);x2.lineTo(sx,sy);x2.stroke();
+ if(player.attack>0){x2.strokeStyle='rgba(255,255,255,.75)';x2.lineWidth=8;x2.beginPath();x2.arc(player.x,player.y,55,a-1.1+swing*2.2,a-.55+swing*2.2);x2.stroke();}
+}
+function drawEnemy(e){
+ if(e.hp<=0)return;const flash=e.flash>0;
+ x2.fillStyle='rgba(0,0,0,.28)';x2.beginPath();x2.ellipse(e.x,e.y+e.r*.75,e.r*.85,e.r*.28,0,0,7);x2.fill();
+ if(e.type==='slime'||e.boss){const sq=1+Math.sin(e.t*6)*.08;x2.fillStyle=flash?'#fff':e.boss?'#8e44ad':'#9b59d0';x2.beginPath();x2.ellipse(e.x,e.y,e.r*sq,e.r*.82/sq,0,Math.PI,0);x2.lineTo(e.x+e.r*sq,e.y+e.r*.65);x2.quadraticCurveTo(e.x,e.y+e.r*.9,e.x-e.r*sq,e.y+e.r*.65);x2.fill();x2.fillStyle='#fff';x2.beginPath();x2.arc(e.x-e.r*.35,e.y-e.r*.18,e.r*.16,0,7);x2.arc(e.x+e.r*.35,e.y-e.r*.18,e.r*.16,0,7);x2.fill();x2.fillStyle='#20102c';x2.beginPath();x2.arc(e.x-e.r*.35,e.y-e.r*.15,e.r*.07,0,7);x2.arc(e.x+e.r*.35,e.y-e.r*.15,e.r*.07,0,7);x2.fill();if(e.boss){x2.fillStyle='#ffd23f';x2.beginPath();x2.moveTo(e.x-24,e.y-42);x2.lineTo(e.x-24,e.y-62);x2.lineTo(e.x-8,e.y-48);x2.lineTo(e.x,e.y-68);x2.lineTo(e.x+10,e.y-48);x2.lineTo(e.x+25,e.y-62);x2.lineTo(e.x+25,e.y-42);x2.fill();}}
+ else if(e.type==='bat'){const f=Math.sin(e.t*18)*10;x2.fillStyle=flash?'#fff':'#4b3866';x2.beginPath();x2.moveTo(e.x,e.y);x2.lineTo(e.x-34,e.y-14-f);x2.lineTo(e.x-24,e.y+8);x2.lineTo(e.x,e.y+4);x2.lineTo(e.x+24,e.y+8);x2.lineTo(e.x+34,e.y-14-f);x2.fill();x2.beginPath();x2.arc(e.x,e.y,15,0,7);x2.fill();x2.fillStyle='#ffdf6b';x2.fillRect(e.x-8,e.y-4,4,4);x2.fillRect(e.x+4,e.y-4,4,4);}
+ else{x2.fillStyle=flash?'#fff':'#e8e4d8';x2.beginPath();x2.arc(e.x,e.y-14,16,0,7);x2.fill();x2.fillRect(e.x-13,e.y+1,26,24);x2.fillStyle='#222';x2.beginPath();x2.arc(e.x-6,e.y-15,4,0,7);x2.arc(e.x+6,e.y-15,4,0,7);x2.fill();x2.strokeStyle='#555';x2.lineWidth=4;for(let i=0;i<3;i++){x2.beginPath();x2.moveTo(e.x-12,e.y+6+i*7);x2.lineTo(e.x+12,e.y+6+i*7);x2.stroke();}}
+ if(e.boss||e.hp<3){x2.fillStyle='#331';x2.fillRect(e.x-e.r,e.y-e.r-18,e.r*2,7);x2.fillStyle='#e74c3c';x2.fillRect(e.x-e.r,e.y-e.r-18,e.r*2*clamp(e.hp/(e.boss?14:3),0,1),7);}
+}
+function drawItems(){
+ items.forEach(i=>{if(i.taken)return;const bob=Math.sin(elapsed*4+i.x)*4;x2.save();x2.translate(i.x,i.y+bob);x2.textAlign='center';x2.textBaseline='middle';
+  if(i.type==='gem'){x2.fillStyle='#35d6ff';x2.beginPath();x2.moveTo(0,-16);x2.lineTo(13,-3);x2.lineTo(0,17);x2.lineTo(-13,-3);x2.fill();x2.fillStyle='#d9fbff';x2.beginPath();x2.moveTo(0,-16);x2.lineTo(7,-3);x2.lineTo(0,5);x2.lineTo(-7,-3);x2.fill();}
+  else if(i.type==='key'){x2.font='34px serif';x2.fillText('🗝️',0,0);}
+  else if(i.type==='heart'){x2.font='32px serif';x2.fillText('❤️',0,0);}
+  else if(i.type==='crystal'){x2.shadowColor='#ffe66d';x2.shadowBlur=24;x2.fillStyle='#ffe66d';x2.beginPath();x2.moveTo(0,-30);x2.lineTo(18,0);x2.lineTo(0,32);x2.lineTo(-18,0);x2.fill();x2.fillStyle='#fff';x2.beginPath();x2.moveTo(0,-30);x2.lineTo(8,0);x2.lineTo(0,14);x2.lineTo(-8,0);x2.fill();}
+  x2.restore();});
+}
+function draw(){
+ x2.save();if(shake>0){x2.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);shake*=.86;if(shake<.4)shake=0;}
+ drawBackground();drawItems();enemies.forEach(drawEnemy);if(player)drawPlayer();x2.restore();
+}
+function loop(ts){const dt=Math.min(.033,(ts-last)/1000||0);last=ts;update(dt);draw();requestAnimationFrame(loop);}
+function showOverlay(title,text,btn){const o=$('overlay');o.style.display='flex';o.querySelector('h2').textContent=title;o.querySelector('p').innerHTML=text;$('startBtn').textContent=btn;}
+function startGame(){$('overlay').style.display='none';reset();state='playing';beep(523,.12,'triangle',.06);setTimeout(()=>beep(784,.16,'triangle',.06),110);}
+function gameOver(){state='over';beep(110,.5,'sawtooth',.08);showOverlay('冒險失敗','傻強暈低咗……唔緊要，休息下再出發！<br>收集寶石：'+player.gems+' 💎','再試一次');}
+function win(){state='won';beep(659,.18,'triangle',.08);setTimeout(()=>beep(880,.22,'triangle',.08),150);setTimeout(()=>beep(1175,.35,'triangle',.08),320);const mm=Math.floor(elapsed/60),ss=String(Math.floor(elapsed%60)).padStart(2,'0');showOverlay('🎉 拎返星光水晶！','和平村莊回復光明啦！<br>時間 '+mm+':'+ss+'｜寶石 '+player.gems+' 💎｜剩餘心心 '+Math.ceil(player.hp/2)+' ❤️','再玩一次');}
+function pauseGame(){if(state==='playing'){state='paused';showOverlay('暫停','飲啖水先，冒險唔急。','繼續冒險');}else if(state==='paused'){state='playing';$('overlay').style.display='none';}}
+$('startBtn').addEventListener('click',()=>{if(state==='paused')pauseGame();else startGame();});
+const keyMap={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ArrowUp:'up',KeyW:'up',ArrowDown:'down',KeyS:'down'};
+document.addEventListener('keydown',e=>{
+ if(keyMap[e.code]){keysDown[keyMap[e.code]]=true;e.preventDefault();}
+ if(['KeyJ','KeyZ','Space'].includes(e.code)){attack();e.preventDefault();}
+ if(e.code==='KeyP'||e.code==='Escape')pauseGame();
+ if(e.code==='KeyR')startGame();
+ if(e.code==='KeyM'){muted=!muted;updateHud();}
+ if(e.code==='Enter'&&state!=='playing')$('startBtn').click();
+});
+document.addEventListener('keyup',e=>{if(keyMap[e.code])keysDown[keyMap[e.code]]=false;});
+document.querySelectorAll('[data-k]').forEach(b=>{
+ const k=b.dataset.k;
+ const on=e=>{e.preventDefault();if(k==='attack')attack();else if(k==='pause')pauseGame();else keysDown[k]=true;};
+ const off=e=>{e.preventDefault();if(keysDown[k]!==undefined)keysDown[k]=false;};
+ b.addEventListener('pointerdown',on);b.addEventListener('pointerup',off);b.addEventListener('pointerleave',off);b.addEventListener('pointercancel',off);
+});
+player=freshPlayer();loadScreen('1,1');requestAnimationFrame(loop);
+</script>
+</body>
+</html>
